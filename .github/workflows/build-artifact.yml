@@ -1,0 +1,95 @@
+name: Build branch artifact
+
+on:
+  workflow_dispatch:
+    inputs:
+      branch:
+        description: "Branch to build"
+        required: true
+        type: choice
+        default: fix/moviebox-viewer-address-fallback
+        options:
+          - fix/moviebox-viewer-address-fallback
+          - fix/moviebox-series-build-tag
+          - main
+
+permissions:
+  contents: read
+
+concurrency:
+  group: ${{ github.workflow }}-${{ inputs.branch }}
+  cancel-in-progress: false
+
+jobs:
+  build:
+    name: Build (${{ matrix.os }})
+    runs-on: ${{ matrix.os }}
+    timeout-minutes: 30
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - os: ubuntu-latest
+            suffix: linux-x64
+            binary: moviebox-tui
+          - os: windows-latest
+            suffix: windows-x64
+            binary: moviebox-tui.exe
+
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
+        with:
+          ref: ${{ inputs.branch }}
+          persist-credentials: false
+
+      - name: Install Rust
+        uses: dtolnay/rust-toolchain@e3de266d830a87de7ef0d2a8fd0427848d6e58f1 # stable
+        with:
+          toolchain: "1.90.0"
+
+      - name: Cache cargo
+        uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2
+        with:
+          prefix-key: "artifact-build-${{ matrix.os }}"
+
+      - name: Build
+        run: cargo build --release --all-features --locked
+
+      - name: Smoke-test binary (Unix)
+        if: runner.os != 'Windows'
+        run: target/release/moviebox-tui --version
+
+      - name: Smoke-test binary (Windows)
+        if: runner.os == 'Windows'
+        shell: pwsh
+        run: .\target\release\moviebox-tui.exe --version
+
+      - name: Stage artifact (Unix)
+        if: runner.os != 'Windows'
+        run: |
+          mkdir -p dist
+          cp target/release/moviebox-tui dist/
+          cp LICENSE-* dist/ 2>/dev/null || true
+          ls -la dist
+
+      - name: Stage artifact (Windows)
+        if: runner.os == 'Windows'
+        shell: pwsh
+        run: |
+          New-Item -ItemType Directory -Force -Path dist | Out-Null
+          Copy-Item "target\release\moviebox-tui.exe" dist\
+          $licenses = Get-ChildItem "LICENSE-*" -ErrorAction SilentlyContinue
+          if ($licenses) {
+            Copy-Item $licenses.FullName dist\
+          } else {
+            Write-Host "No license files found"
+          }
+          Get-ChildItem dist
+
+      - name: Upload artifact
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7
+        with:
+          name: moviebox-tui-${{ matrix.suffix }}-${{ github.run_number }}
+          path: dist/
+          if-no-files-found: error
+          retention-days: 7
