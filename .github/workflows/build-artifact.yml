@@ -9,6 +9,7 @@ on:
         type: choice
         default: fix/moviebox-viewer-address-fallback
         options:
+          - fix/android-ndk-context-termux
           - fix/moviebox-viewer-address-fallback
           - fix/moviebox-series-build-tag
           - main
@@ -93,3 +94,20 @@ jobs:
           path: dist/
           if-no-files-found: error
           retention-days: 7
+
+  android-check:
+    name: Android compile check
+    runs-on: ubuntu-latest
+    timeout-minutes: 25
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
+        with:
+          ref: ${{ inputs.branch }}
+          persist-credentials: false
+      - uses: ./.github/actions/setup-rust
+        with:
+          targets: aarch64-linux-android
+          cache-prefix-key: "fork-android-check"
+      - uses: ./.github/actions/setup-android-ndk
+      - name: Check Android target
+        run: cargo check --locked --target aarch64-linux-android --all-features
