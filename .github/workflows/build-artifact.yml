@@ -13,6 +13,7 @@ on:
           - fix/moviebox-viewer-address-fallback
           - fix/moviebox-series-build-tag
           - fix/moviebox-playback-minimal-identity
+          - fix/low-quality-stream-issue
           - main
 
 permissions:
@@ -96,10 +97,10 @@ jobs:
           if-no-files-found: error
           retention-days: 7
 
-  android-check:
-    name: Android compile check
+  android-build:
+    name: Build Android (aarch64-linux-android)
     runs-on: ubuntu-latest
-    timeout-minutes: 25
+    timeout-minutes: 30
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
         with:
@@ -108,7 +109,27 @@ jobs:
       - uses: ./.github/actions/setup-rust
         with:
           targets: aarch64-linux-android
-          cache-prefix-key: "fork-android-check"
+          cache-prefix-key: "fork-android-build"
       - uses: ./.github/actions/setup-android-ndk
-      - name: Check Android target
-        run: cargo check --locked --target aarch64-linux-android --all-features
+      - name: Build Android binary
+        env:
+          RUSTFLAGS: "--remap-path-prefix=${{ github.workspace }}/=."
+        run: cargo build --release --all-features --locked --target aarch64-linux-android
+      - name: Validate Android ELF headers
+        run: |
+          BIN="target/aarch64-linux-android/release/moviebox-tui"
+          readelf -lW "$BIN" | grep -F "PHDR" || { echo "::error::Missing PT_PHDR"; exit 1; }
+          readelf -lW "$BIN" | grep -F "/system/bin/linker64" || { echo "::error::Missing Android PT_INTERP"; exit 1; }
+      - name: Archive Android
+        run: |
+          STAGE_DIR=$(mktemp -d)
+          cp target/aarch64-linux-android/release/moviebox-tui "$STAGE_DIR/"
+          cp LICENSE-* "$STAGE_DIR/" || true
+          python3 scripts/dist.py archive MovieBox_Android_arm64.tar.gz "$STAGE_DIR"
+      - name: Upload artifact
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7
+        with:
+          name: moviebox-tui-android-arm64-${{ github.run_number }}
+          path: MovieBox_Android_arm64.tar.gz
+          if-no-files-found: error
+          retention-days: 7
